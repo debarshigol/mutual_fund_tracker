@@ -92,7 +92,11 @@ async function ensureAdminSeeded() {
   }
 }
 
-app.listen(PORT, async () => {
-  console.log(`[server] Running on http://localhost:${PORT}`);
-  await ensureAdminSeeded();
-});
+if (!process.env.VERCEL) {
+  app.listen(PORT, async () => {
+    console.log(`[server] Running on http://localhost:${PORT}`);
+    await ensureAdminSeeded();
+  });
+}
+
+export default app;
