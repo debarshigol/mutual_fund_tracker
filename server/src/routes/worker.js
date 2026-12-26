@@ -1,0 +1,175 @@
+import { Router } from 'express';
+import { supabase, isSupabaseConfigured, getMonthRange } from '../lib/supabase.js';
+import { requireAuth, requireWorker } from '../middleware/auth.js';
+
+const router = Router();
+const PRODUCT_TYPES = ['mf_sip', 'mf_lumpsum', 'health_insurance', 'life_insurance'];
+
+router.use(requireAuth, requireWorker);
+
+router.use((req, res, next) => {
+  if (!isSupabaseConfigured) {
+    return res.status(503).json({ error: 'Supabase is not configured on the server' });
+  }
+  return next();
+});
+
+// Worker dashboard + monthly commission for selected month
+router.get('/dashboard', async (req, res) => {
+  const { label: selectedMonth, startIso, endIso } = getMonthRange(req.query.month);
+
+  const { data: submissions, error } = await supabase
+    .from('client_submissions')
+    .select('id, product_type, investment_amount, status, is_active, calculated_commission, approved_at, created_at')
+    .eq('worker_id', req.user.id);
+
+  if (error) {
+    return res.status(500).json({ error: 'Failed to load worker dashboard' });
+  }
+
+  const rows = submissions || [];
+  const byProductType = {};
+  for (const pt of PRODUCT_TYPES) {
+    byProductType[pt] = { count: 0, total_amount: 0 };
+  }
+
+  let totalFundSize = 0;
+  let customersAcquired = 0;
+  let pendingCount = 0;
+  let rejectedCount = 0;
+  let monthlyCommission = 0;
+  let monthlyFundSize = 0;
+  let monthlyCustomers = 0;
+
+  for (const sub of rows) {
+    if (sub.status === 'pending') {
+      pendingCount += 1;
+      continue;
+    }
+    if (sub.status === 'rejected') {
+      rejectedCount += 1;
+      continue;
+    }
+    if (sub.status === 'approved' && sub.is_active !== false) {
+      const amt = Number(sub.investment_amount || 0);
+      const comm = Number(sub.calculated_commission || 0);
+
+      totalFundSize += amt;
+      customersAcquired += 1;
+
+      if (byProductType[sub.product_type]) {
+        byProductType[sub.product_type].count += 1;
+        byProductType[sub.product_type].total_amount += amt;
+      }
+
+      if (sub.approved_at && sub.approved_at >= startIso && sub.approved_at < endIso) {
+        monthlyCommission += comm;
+        monthlyFundSize += amt;
+        monthlyCustomers += 1;
+      }
+    }
+  }
+
+  return res.json({
+    selected_month: selectedMonth,
+    summary: {
+      total_submissions: rows.length,
+      customers_acquired: customersAcquired,
+      pending_count: pendingCount,
+      rejected_count: rejectedCount,
+      total_fund_size: Number(totalFundSize.toFixed(2)),
+      monthly_commission: Number(monthlyCommission.toFixed(2)),
+      monthly_fund_size: Number(monthlyFundSize.toFixed(2)),
+      monthly_customers: monthlyCustomers,
+      by_product_type: byProductType,
+    },
+  });
+});
+
+// List worker's active approved clients
+router.get('/clients', async (req, res) => {
+  const { data, error } = await supabase
+    .from('client_submissions')
+    .select('id, client_name, phone, email, product_type, investment_amount, calculated_commission, approved_at, created_at')
+    .eq('worker_id', req.user.id)
+    .eq('status', 'approved')
+    .eq('is_active', true)
+    .order('approved_at', { ascending: false });
+
+  if (error) {
+    return res.status(500).json({ error: 'Failed to load active clients' });
+  }
+
+  return res.json({ clients: data || [] });
+});
+
+// List worker's own submissions
+router.get('/submissions', async (req, res) => {
+  const { data, error } = await supabase
+    .from('client_submissions')
+    .select('*')
+    .eq('worker_id', req.user.id)
+    .order('created_at', { ascending: false });
+
+  if (error) {
+    return res.status(500).json({ error: 'Failed to load submissions' });
+  }
+
+  return res.json({ submissions: data || [] });
+});
+
+// Submit a new client visit / lead
+router.post('/submissions', async (req, res) => {
+  const {
+    client_name,
+    phone,
+    email,
+    address,
+    product_type,
+    investment_amount,
+    has_bank_details,
+    has_pan_card,
+    has_voter_card,
+    has_aadhar_card,
+  } = req.body || {};
+
+  if (!client_name || !phone || !email || !address || !product_type) {
+    return res.status(400).json({ error: 'All client details and product type are required' });
+  }
+
+  if (!PRODUCT_TYPES.includes(product_type)) {
+    return res.status(400).json({ error: 'Invalid product type' });
+  }
+
+  const amount = Number(investment_amount);
+  if (Number.isNaN(amount) || amount <= 0) {
+    return res.status(400).json({ error: 'Investment / SIP amount must be greater than 0' });
+  }
+
+  const { data, error } = await supabase
+    .from('client_submissions')
+    .insert({
+      worker_id: req.user.id,
+      client_name: String(client_name).trim(),
+      phone: String(phone).trim(),
+      email: String(email).trim(),
+      address: String(address).trim(),
+      product_type,
+      investment_amount: amount,
+      has_bank_details: Boolean(has_bank_details),
+      has_pan_card: Boolean(has_pan_card),
+      has_voter_card: Boolean(has_voter_card),
+      has_aadhar_card: Boolean(has_aadhar_card),
+      status: 'pending',
+    })
+    .select()
+    .single();
+
+  if (error) {
+    return res.status(500).json({ error: 'Failed to submit client details' });
+  }
+
+  return res.status(201).json({ submission: data });
+});
+
+export default router;
