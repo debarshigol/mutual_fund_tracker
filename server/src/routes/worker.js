@@ -86,6 +86,63 @@ router.get('/dashboard', async (req, res) => {
   });
 });
 
+// List worker's monthly payment receipts and pending monthly balances
+router.get('/payments', async (req, res) => {
+  const [paymentsRes, submissionsRes] = await Promise.all([
+    supabase
+      .from('worker_payments')
+      .select('id, month, amount, status, note, paid_at')
+      .eq('worker_id', req.user.id)
+      .order('month', { ascending: false }),
+    supabase
+      .from('client_submissions')
+      .select('calculated_commission, status, is_active, approved_at')
+      .eq('worker_id', req.user.id)
+      .eq('status', 'approved'),
+  ]);
+
+  if (submissionsRes.error) {
+    return res.status(500).json({ error: 'Failed to load payments' });
+  }
+
+  const paidRows = paymentsRes.error ? [] : paymentsRes.data || [];
+  const monthMap = new Map();
+
+  for (const p of paidRows) {
+    monthMap.set(p.month, {
+      month: p.month,
+      amount: Number(p.amount || 0),
+      status: 'paid',
+      paid_at: p.paid_at,
+      note: p.note,
+      receipt_id: p.id,
+    });
+  }
+
+  const earnedByMonth = new Map();
+  for (const sub of submissionsRes.data || []) {
+    if (sub.is_active === false || !sub.approved_at) continue;
+    const m = String(sub.approved_at).slice(0, 7);
+    earnedByMonth.set(m, (earnedByMonth.get(m) || 0) + Number(sub.calculated_commission || 0));
+  }
+
+  for (const [m, total] of earnedByMonth.entries()) {
+    if (!monthMap.has(m)) {
+      monthMap.set(m, {
+        month: m,
+        amount: Number(total.toFixed(2)),
+        status: 'pending',
+        paid_at: null,
+        note: null,
+        receipt_id: null,
+      });
+    }
+  }
+
+  const payments = Array.from(monthMap.values()).sort((a, b) => b.month.localeCompare(a.month));
+  return res.json({ payments });
+});
+
 // List worker's active approved clients
 router.get('/clients', async (req, res) => {
   const { data, error } = await supabase

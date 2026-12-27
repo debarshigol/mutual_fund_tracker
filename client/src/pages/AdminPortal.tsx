@@ -1,5 +1,5 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
-import { LayoutDashboard, Briefcase, CheckSquare, Users, Percent, LogOut, FileText, X, Search, Eye, EyeOff, Trash2, RotateCcw, Share2, Pencil } from 'lucide-react';
+import { LayoutDashboard, Briefcase, CheckSquare, Users, Percent, LogOut, FileText, X, Search, Eye, EyeOff, Trash2, RotateCcw, Share2, Pencil, Receipt } from 'lucide-react';
 import {
   apiFetch,
   AuthUser,
@@ -97,7 +97,21 @@ interface WorkerClient {
   } | null;
 }
 
-type AdminTab = 'dashboard' | 'clients' | 'approvals' | 'workers' | 'commission';
+interface LedgerEntry {
+  worker_id: string;
+  user_id: string;
+  full_name: string;
+  is_active: boolean;
+  monthly_sales: number;
+  monthly_commission: number;
+  payment_status: 'paid' | 'unpaid';
+  paid_amount: number | null;
+  paid_at: string | null;
+  note: string | null;
+  receipt_id: string | null;
+}
+
+type AdminTab = 'dashboard' | 'clients' | 'approvals' | 'workers' | 'ledger' | 'commission';
 
 export function AdminPortal({ user, onLogout }: AdminPortalProps) {
   const [tab, setTab] = useState<AdminTab>('dashboard');
@@ -153,6 +167,7 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
 
   // Worker tagged clients & all active clients
   const [allClients, setAllClients] = useState<WorkerClient[]>([]);
+  const [ledgerEntries, setLedgerEntries] = useState<LedgerEntry[]>([]);
   const [clientSearchInput, setClientSearchInput] = useState('');
   const [clientSearchQuery, setClientSearchQuery] = useState('');
   const [selectedWorker, setSelectedWorker] = useState<WorkerUser | null>(null);
@@ -182,7 +197,7 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
     setLoading(true);
     setError('');
     try {
-      const [dashRes, subRes, workersRes, ratesRes, clientsRes] = await Promise.all([
+      const [dashRes, subRes, workersRes, ratesRes, clientsRes, ledgerRes] = await Promise.all([
         apiFetch<AdminDashboardData>(`/admin/dashboard?month=${month}`),
         apiFetch<{ submissions: AdminSubmission[] }>(`/admin/submissions?status=${statusFilter}`),
         apiFetch<{ workers: WorkerUser[] }>('/admin/workers'),
@@ -191,12 +206,14 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
           worker_rates: { worker_id: string; product_type: ProductType; rate_per_100: number }[];
         }>('/admin/commission-rates'),
         apiFetch<{ clients: WorkerClient[] }>('/admin/clients'),
+        apiFetch<{ entries: LedgerEntry[] }>(`/admin/ledger?month=${month}`),
       ]);
 
       setDashboard(dashRes);
       setSubmissions(subRes.submissions);
       setWorkers(workersRes.workers);
       setAllClients(clientsRes.clients);
+      setLedgerEntries(ledgerRes.entries || []);
 
       const nextDefaults: Record<ProductType, number> = {
         mf_sip: 0,
@@ -420,6 +437,32 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
     });
   }
 
+  function handleMarkLedgerPaid(entry: LedgerEntry) {
+    setPendingConfirm({
+      message: `Are you sure you want to mark ${formatINR(entry.monthly_commission)} payment for "${entry.full_name}" (${month}) as done?`,
+      confirmLabel: 'Yes, Mark Done',
+      variant: 'approve',
+      onConfirm: async () => {
+        setError('');
+        setNotice('');
+        try {
+          await apiFetch('/admin/ledger/mark-paid', {
+            method: 'POST',
+            body: JSON.stringify({
+              worker_id: entry.worker_id,
+              month,
+              amount: entry.monthly_commission,
+            }),
+          });
+          setNotice(`Payment marked as done for ${entry.full_name} (${month}).`);
+          await loadAll();
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Failed to mark payment as done');
+        }
+      },
+    });
+  }
+
   function handleSaveClientAmount(client: WorkerClient) {
     const nextAmt = Number(editingClientAmount);
     if (Number.isNaN(nextAmt) || nextAmt <= 0) {
@@ -618,6 +661,17 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
           >
             <Users size={16} />
             Workers
+          </button>
+          <button
+            type="button"
+            className={`nav-item ${tab === 'ledger' ? 'active' : ''}`}
+            onClick={() => {
+              setNotice('');
+              setTab('ledger');
+            }}
+          >
+            <Receipt size={16} />
+            Ledger
           </button>
           <button
             type="button"
@@ -1381,6 +1435,84 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
             </>
           )}
 
+          {tab === 'ledger' && (
+            <>
+              <div className="section-header">
+                <h1 className="section-title">Ledger</h1>
+                <MonthSelector month={month} onChange={setMonth} />
+              </div>
+
+              <div className="card">
+                {ledgerEntries.length === 0 ? (
+                  <div className="empty-state">No workers found.</div>
+                ) : (
+                  <div className="table-wrap">
+                    <table className="approvals-table">
+                      <thead>
+                        <tr>
+                          <th>Worker</th>
+                          <th>Monthly Sales</th>
+                          <th>Commission</th>
+                          <th>Payment</th>
+                          <th>Paid On</th>
+                          <th>Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {ledgerEntries.map((entry) => {
+                          const isPaid = entry.payment_status === 'paid';
+                          return (
+                            <tr key={entry.worker_id}>
+                              <td>
+                                <div style={{ fontWeight: 500 }}>{entry.full_name}</div>
+                                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                                  {entry.user_id}
+                                </div>
+                              </td>
+                              <td className="tabular">{formatINR(entry.monthly_sales)}</td>
+                              <td
+                                className="tabular"
+                                style={{
+                                  fontWeight: 600,
+                                  color: !isPaid && entry.monthly_commission > 0 ? 'var(--danger)' : undefined,
+                                }}
+                              >
+                                {formatINR(isPaid && entry.paid_amount !== null ? entry.paid_amount : entry.monthly_commission)}
+                              </td>
+                              <td>
+                                <StatusBadge status={isPaid ? 'approved' : 'pending'} />
+                              </td>
+                              <td style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+                                {isPaid && entry.paid_at
+                                  ? new Date(entry.paid_at).toLocaleDateString()
+                                  : '—'}
+                              </td>
+                              <td>
+                                {isPaid ? (
+                                  <span style={{ fontSize: 13, color: 'var(--accent)', fontWeight: 500 }}>
+                                    Done
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="btn btn-approve"
+                                    onClick={() => handleMarkLedgerPaid(entry)}
+                                  >
+                                    Mark Done
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+
           {tab === 'commission' && (
             <>
               <div className="section-header">
@@ -1578,6 +1710,14 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
         >
           <Users size={18} />
           Workers
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-btn ${tab === 'ledger' ? 'active' : ''}`}
+          onClick={() => setTab('ledger')}
+        >
+          <Receipt size={18} />
+          Ledger
         </button>
         <button
           type="button"

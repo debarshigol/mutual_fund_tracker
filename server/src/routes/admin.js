@@ -531,4 +531,113 @@ router.put('/commission-rates', async (req, res) => {
   return res.json({ rates: data || [] });
 });
 
+// Monthly ledger across all workers
+router.get('/ledger', async (req, res) => {
+  const { label: selectedMonth, startIso, endIso } = getMonthRange(req.query.month);
+
+  const [workersRes, submissionsRes, paymentsRes] = await Promise.all([
+    supabase
+      .from('users')
+      .select('id, user_id, full_name, is_active')
+      .eq('role', 'worker')
+      .order('is_active', { ascending: false })
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('client_submissions')
+      .select('worker_id, investment_amount, calculated_commission, status, is_active, approved_at')
+      .eq('status', 'approved')
+      .gte('approved_at', startIso)
+      .lt('approved_at', endIso),
+    supabase
+      .from('worker_payments')
+      .select('id, worker_id, month, amount, status, note, paid_at')
+      .eq('month', selectedMonth),
+  ]);
+
+  if (workersRes.error || submissionsRes.error) {
+    return res.status(500).json({ error: 'Failed to load ledger' });
+  }
+
+  const workers = workersRes.data || [];
+  const submissions = submissionsRes.data || [];
+  const payments = paymentsRes.error ? [] : paymentsRes.data || [];
+
+  const paymentMap = new Map();
+  for (const p of payments) {
+    paymentMap.set(p.worker_id, p);
+  }
+
+  const salesMap = new Map();
+  for (const w of workers) {
+    salesMap.set(w.id, { sales: 0, commission: 0 });
+  }
+
+  for (const sub of submissions) {
+    if (sub.is_active === false) continue;
+    const entry = salesMap.get(sub.worker_id);
+    if (entry) {
+      entry.sales += Number(sub.investment_amount || 0);
+      entry.commission += Number(sub.calculated_commission || 0);
+    }
+  }
+
+  const entries = workers.map((w) => {
+    const totals = salesMap.get(w.id) || { sales: 0, commission: 0 };
+    const pay = paymentMap.get(w.id);
+    return {
+      worker_id: w.id,
+      user_id: w.user_id,
+      full_name: w.full_name,
+      is_active: w.is_active,
+      monthly_sales: Number(totals.sales.toFixed(2)),
+      monthly_commission: Number(totals.commission.toFixed(2)),
+      payment_status: pay ? 'paid' : 'unpaid',
+      paid_amount: pay ? Number(pay.amount) : null,
+      paid_at: pay ? pay.paid_at : null,
+      note: pay ? pay.note : null,
+      receipt_id: pay ? pay.id : null,
+    };
+  });
+
+  return res.json({
+    selected_month: selectedMonth,
+    entries,
+  });
+});
+
+// Mark a worker's monthly payment as done
+router.post('/ledger/mark-paid', async (req, res) => {
+  const { worker_id, month, amount, note } = req.body || {};
+  if (!worker_id || !month || !/^\d{4}-\d{2}$/.test(String(month))) {
+    return res.status(400).json({ error: 'Valid worker_id and month (YYYY-MM) are required' });
+  }
+
+  const numericAmount = Number(amount ?? 0);
+  if (Number.isNaN(numericAmount) || numericAmount < 0) {
+    return res.status(400).json({ error: 'Amount must be a non-negative number' });
+  }
+
+  const { data, error } = await supabase
+    .from('worker_payments')
+    .upsert(
+      {
+        worker_id,
+        month: String(month),
+        amount: numericAmount,
+        status: 'paid',
+        note: note ? String(note).trim() : null,
+        paid_at: new Date().toISOString(),
+      },
+      { onConflict: 'worker_id,month' }
+    )
+    .select()
+    .single();
+
+  if (error) {
+    return res.status(500).json({ error: 'Failed to mark payment as done' });
+  }
+
+  return res.json({ payment: data });
+});
+
 export default router;

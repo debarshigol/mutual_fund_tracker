@@ -1,9 +1,10 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
-import { LayoutDashboard, UserPlus, FileText, Users, LogOut, Search, X } from 'lucide-react';
+import { LayoutDashboard, UserPlus, FileText, Users, LogOut, Search, X, Receipt } from 'lucide-react';
 import {
   apiFetch,
   AuthUser,
   formatINR,
+  formatMonthLabel,
   getCurrentMonth,
   PRODUCT_LABELS,
   PRODUCT_TYPES,
@@ -62,7 +63,16 @@ interface ActiveClient {
   approved_at: string | null;
 }
 
-type WorkerTab = 'dashboard' | 'new-client' | 'my-clients' | 'clients';
+interface WorkerPayment {
+  month: string;
+  amount: number;
+  status: 'paid' | 'pending';
+  paid_at: string | null;
+  note: string | null;
+  receipt_id: string | null;
+}
+
+type WorkerTab = 'dashboard' | 'new-client' | 'my-clients' | 'payments' | 'clients';
 
 export function WorkerPortal({ user, onLogout }: WorkerPortalProps) {
   const [tab, setTab] = useState<WorkerTab>('dashboard');
@@ -70,6 +80,7 @@ export function WorkerPortal({ user, onLogout }: WorkerPortalProps) {
   const [dashboard, setDashboard] = useState<WorkerDashboardData | null>(null);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [activeClients, setActiveClients] = useState<ActiveClient[]>([]);
+  const [payments, setPayments] = useState<WorkerPayment[]>([]);
   const [clientSearchInput, setClientSearchInput] = useState('');
   const [clientSearchQuery, setClientSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
@@ -94,14 +105,16 @@ export function WorkerPortal({ user, onLogout }: WorkerPortalProps) {
     setLoading(true);
     setError('');
     try {
-      const [dashRes, subRes, clientsRes] = await Promise.all([
+      const [dashRes, subRes, clientsRes, payRes] = await Promise.all([
         apiFetch<WorkerDashboardData>(`/worker/dashboard?month=${month}`),
         apiFetch<{ submissions: Submission[] }>('/worker/submissions'),
         apiFetch<{ clients: ActiveClient[] }>('/worker/clients'),
+        apiFetch<{ payments: WorkerPayment[] }>('/worker/payments'),
       ]);
       setDashboard(dashRes);
       setSubmissions(subRes.submissions);
       setActiveClients(clientsRes.clients);
+      setPayments(payRes.payments || []);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load data');
     } finally {
@@ -202,6 +215,14 @@ export function WorkerPortal({ user, onLogout }: WorkerPortalProps) {
           >
             <Users size={16} />
             Active Clients
+          </button>
+          <button
+            type="button"
+            className={`nav-item ${tab === 'payments' ? 'active' : ''}`}
+            onClick={() => setTab('payments')}
+          >
+            <Receipt size={16} />
+            Payments
           </button>
           <button
             type="button"
@@ -535,6 +556,53 @@ export function WorkerPortal({ user, onLogout }: WorkerPortalProps) {
             );
           })()}
 
+          {tab === 'payments' && (
+            <>
+              <div className="section-header">
+                <h1 className="section-title">Payments</h1>
+              </div>
+
+              <div className="card">
+                {payments.length === 0 ? (
+                  <div className="empty-state">No payment records yet.</div>
+                ) : (
+                  <div className="table-wrap">
+                    <table className="approvals-table">
+                      <thead>
+                        <tr>
+                          <th>Month</th>
+                          <th>Amount</th>
+                          <th>Status</th>
+                          <th>Paid On</th>
+                          <th>Receipt</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {payments.map((p) => (
+                          <tr key={p.month}>
+                            <td style={{ fontWeight: 500 }}>{formatMonthLabel(p.month)}</td>
+                            <td className="tabular" style={{ fontWeight: 600 }}>
+                              {formatINR(p.amount)}
+                            </td>
+                            <td>
+                              <StatusBadge status={p.status === 'paid' ? 'approved' : 'pending'} />
+                            </td>
+                            <td style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+                              {p.paid_at ? new Date(p.paid_at).toLocaleDateString() : '—'}
+                            </td>
+                            <td style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                              {p.receipt_id ? p.receipt_id.slice(0, 8).toUpperCase() : '—'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+
           {tab === 'clients' && (
             <>
               <div className="section-header">
@@ -619,6 +687,14 @@ export function WorkerPortal({ user, onLogout }: WorkerPortalProps) {
         >
           <Users size={18} />
           Clients
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-btn ${tab === 'payments' ? 'active' : ''}`}
+          onClick={() => setTab('payments')}
+        >
+          <Receipt size={18} />
+          Payments
         </button>
         <button
           type="button"

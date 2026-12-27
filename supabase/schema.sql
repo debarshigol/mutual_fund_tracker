@@ -75,3 +75,17 @@ create index if not exists idx_submissions_worker_id on public.client_submission
 create index if not exists idx_submissions_status on public.client_submissions(status);
 create index if not exists idx_submissions_approved_at on public.client_submissions(approved_at);
 create index if not exists idx_submissions_created_at on public.client_submissions(created_at);
+
+-- Monthly worker payment ledger / receipts
+create table if not exists public.worker_payments (
+  id uuid primary key default gen_random_uuid(),
+  worker_id uuid not null references public.users(id) on delete cascade,
+  month text not null,
+  amount numeric(14, 2) not null default 0,
+  status text not null default 'paid' check (status in ('paid')),
+  note text,
+  paid_at timestamptz not null default now(),
+  unique(worker_id, month)
+);
+
+create index if not exists idx_worker_payments_worker_month on public.worker_payments(worker_id, month);
