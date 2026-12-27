@@ -6,6 +6,14 @@ import { requireAuth, requireAdmin } from '../middleware/auth.js';
 const router = Router();
 const PRODUCT_TYPES = ['mf_sip', 'mf_lumpsum', 'health_insurance', 'life_insurance'];
 
+function getPagination(query) {
+  const page = Math.max(1, parseInt(query.page, 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(query.limit, 10) || 10));
+  const from = (page - 1) * limit;
+  const to = from + limit - 1;
+  return { page, limit, from, to };
+}
+
 router.use(requireAuth, requireAdmin);
 
 router.use((req, res, next) => {
@@ -126,18 +134,34 @@ router.get('/dashboard', async (req, res) => {
   });
 });
 
-// List all workers
-router.get('/workers', async (_req, res) => {
-  const { data, error } = await supabase
+// List workers (supports server-side pagination, status filter, and search)
+router.get('/workers', async (req, res) => {
+  const { page, limit, from, to } = getPagination(req.query);
+  const statusFilter = req.query.status;
+  const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+
+  let query = supabase
     .from('users')
-    .select('id, user_id, full_name, phone, plain_password, bank_account_number, ifsc_code, branch_name, is_active, created_at')
+    .select(
+      'id, user_id, full_name, phone, plain_password, bank_account_number, ifsc_code, branch_name, is_active, created_at',
+      { count: 'exact' }
+    )
     .eq('role', 'worker')
+    .order('is_active', { ascending: false })
     .order('created_at', { ascending: false });
+
+  if (statusFilter === 'active') query = query.eq('is_active', true);
+  if (statusFilter === 'inactive') query = query.eq('is_active', false);
+  if (q) {
+    query = query.or(`full_name.ilike.%${q}%,user_id.ilike.%${q}%,phone.ilike.%${q}%`);
+  }
+
+  const { data, count, error } = await query.range(from, to);
 
   if (error) {
     return res.status(500).json({ error: 'Failed to load workers' });
   }
-  return res.json({ workers: data || [] });
+  return res.json({ workers: data || [], total: count ?? 0, page, limit });
 });
 
 // Create a worker account
@@ -274,9 +298,12 @@ router.patch('/workers/:id', async (req, res) => {
   return res.json({ worker: data });
 });
 
-// List all active approved clients across all workers
-router.get('/clients', async (_req, res) => {
-  const { data, error } = await supabase
+// List active approved clients across all workers (paginated + searchable)
+router.get('/clients', async (req, res) => {
+  const { page, limit, from, to } = getPagination(req.query);
+  const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+
+  let query = supabase
     .from('client_submissions')
     .select(`
       id,
@@ -290,16 +317,22 @@ router.get('/clients', async (_req, res) => {
       approved_at,
       created_at,
       worker:users!client_submissions_worker_id_fkey(id, user_id, full_name)
-    `)
+    `, { count: 'exact' })
     .eq('status', 'approved')
     .eq('is_active', true)
     .order('approved_at', { ascending: false });
+
+  if (q) {
+    query = query.or(`client_name.ilike.%${q}%,phone.ilike.%${q}%`);
+  }
+
+  const { data, count, error } = await query.range(from, to);
 
   if (error) {
     return res.status(500).json({ error: 'Failed to load clients' });
   }
 
-  return res.json({ clients: data || [] });
+  return res.json({ clients: data || [], total: count ?? 0, page, limit });
 });
 
 // List active approved clients tagged to a specific worker
@@ -395,8 +428,9 @@ router.patch('/clients/:id/deactivate', async (req, res) => {
   return res.json({ client: data });
 });
 
-// List all client submissions
+// List client submissions (paginated)
 router.get('/submissions', async (req, res) => {
+  const { page, limit, from, to } = getPagination(req.query);
   const statusFilter = req.query.status;
 
   let query = supabase
@@ -421,19 +455,19 @@ router.get('/submissions', async (req, res) => {
       approved_at,
       created_at,
       worker:users!client_submissions_worker_id_fkey(id, user_id, full_name)
-    `)
+    `, { count: 'exact' })
     .order('created_at', { ascending: false });
 
   if (statusFilter && ['pending', 'approved', 'rejected'].includes(statusFilter)) {
     query = query.eq('status', statusFilter);
   }
 
-  const { data, error } = await query;
+  const { data, count, error } = await query.range(from, to);
   if (error) {
     return res.status(500).json({ error: 'Failed to load submissions' });
   }
 
-  return res.json({ submissions: data || [] });
+  return res.json({ submissions: data || [], total: count ?? 0, page, limit });
 });
 
 // Approve or reject a client submission
@@ -587,34 +621,50 @@ router.put('/commission-rates', async (req, res) => {
   return res.json({ rates: data || [] });
 });
 
-// Monthly ledger across all workers
+// Monthly ledger across workers (paginated by worker, 10 per page)
 router.get('/ledger', async (req, res) => {
   const { label: selectedMonth, startIso, endIso } = getMonthRange(req.query.month);
+  const { page, limit, from, to } = getPagination(req.query);
 
-  const [workersRes, submissionsRes, paymentsRes] = await Promise.all([
-    supabase
-      .from('users')
-      .select('id, user_id, full_name, is_active')
-      .eq('role', 'worker')
-      .order('is_active', { ascending: false })
-      .order('created_at', { ascending: false }),
+  const workersRes = await supabase
+    .from('users')
+    .select('id, user_id, full_name, is_active', { count: 'exact' })
+    .eq('role', 'worker')
+    .order('is_active', { ascending: false })
+    .order('created_at', { ascending: false })
+    .range(from, to);
+
+  if (workersRes.error) {
+    return res.status(500).json({ error: 'Failed to load ledger' });
+  }
+
+  const workers = workersRes.data || [];
+  const total = workersRes.count ?? 0;
+  const workerIds = workers.map((w) => w.id);
+
+  if (workerIds.length === 0) {
+    return res.json({ selected_month: selectedMonth, entries: [], total, page, limit });
+  }
+
+  const [submissionsRes, paymentsRes] = await Promise.all([
     supabase
       .from('client_submissions')
       .select('worker_id, investment_amount, calculated_commission, status, is_active, approved_at')
+      .in('worker_id', workerIds)
       .eq('status', 'approved')
       .gte('approved_at', startIso)
       .lt('approved_at', endIso),
     supabase
       .from('worker_payments')
       .select('id, worker_id, month, amount, status, note, paid_at')
+      .in('worker_id', workerIds)
       .eq('month', selectedMonth),
   ]);
 
-  if (workersRes.error || submissionsRes.error) {
+  if (submissionsRes.error) {
     return res.status(500).json({ error: 'Failed to load ledger' });
   }
 
-  const workers = workersRes.data || [];
   const submissions = submissionsRes.data || [];
   const payments = paymentsRes.error ? [] : paymentsRes.data || [];
 
@@ -658,6 +708,9 @@ router.get('/ledger', async (req, res) => {
   return res.json({
     selected_month: selectedMonth,
     entries,
+    total,
+    page,
+    limit,
   });
 });
 

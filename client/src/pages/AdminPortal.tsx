@@ -13,6 +13,7 @@ import {
 import { MonthSelector } from '../components/MonthSelector';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { StatusBadge } from '../components/StatusBadge';
+import { Pagination } from '../components/Pagination';
 
 interface AdminPortalProps {
   user: AuthUser;
@@ -183,7 +184,20 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
 
   // Worker tagged clients & all active clients
   const [allClients, setAllClients] = useState<WorkerClient[]>([]);
+  const [clientsTotal, setClientsTotal] = useState(0);
+  const [clientsPage, setClientsPage] = useState(1);
+
+  const [submissionsTotal, setSubmissionsTotal] = useState(0);
+  const [submissionsPage, setSubmissionsPage] = useState(1);
+
+  const [workersTotal, setWorkersTotal] = useState(0);
+  const [workersPage, setWorkersPage] = useState(1);
+
   const [ledgerEntries, setLedgerEntries] = useState<LedgerEntry[]>([]);
+  const [ledgerTotal, setLedgerTotal] = useState(0);
+  const [ledgerPage, setLedgerPage] = useState(1);
+
+  const [dashboardWorkersPage, setDashboardWorkersPage] = useState(1);
   const [notifications, setNotifications] = useState<PaymentNotification[]>([]);
   const [notifOpen, setNotifOpen] = useState(false);
   const [clientSearchInput, setClientSearchInput] = useState('');
@@ -227,24 +241,45 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
     setLoading(true);
     setError('');
     try {
+      const clientParams = new URLSearchParams({
+        page: String(clientsPage),
+        limit: '10',
+      });
+      if (clientSearchQuery.trim()) clientParams.set('q', clientSearchQuery.trim());
+
+      const workerParams = new URLSearchParams({
+        page: String(workersPage),
+        limit: '10',
+        status: workerStatusFilter,
+      });
+      if (workerSearchQuery.trim()) workerParams.set('q', workerSearchQuery.trim());
+
       const [dashRes, subRes, workersRes, ratesRes, clientsRes, ledgerRes, notifRes] = await Promise.all([
         apiFetch<AdminDashboardData>(`/admin/dashboard?month=${month}`),
-        apiFetch<{ submissions: AdminSubmission[] }>(`/admin/submissions?status=${statusFilter}`),
-        apiFetch<{ workers: WorkerUser[] }>('/admin/workers'),
+        apiFetch<{ submissions: AdminSubmission[]; total: number }>(
+          `/admin/submissions?status=${statusFilter}&page=${submissionsPage}&limit=10`
+        ),
+        apiFetch<{ workers: WorkerUser[]; total: number }>(`/admin/workers?${workerParams.toString()}`),
         apiFetch<{
           rates: { product_type: ProductType; rate_per_100: number }[];
           worker_rates: { worker_id: string; product_type: ProductType; rate_per_100: number }[];
         }>('/admin/commission-rates'),
-        apiFetch<{ clients: WorkerClient[] }>('/admin/clients'),
-        apiFetch<{ entries: LedgerEntry[] }>(`/admin/ledger?month=${month}`),
+        apiFetch<{ clients: WorkerClient[]; total: number }>(`/admin/clients?${clientParams.toString()}`),
+        apiFetch<{ entries: LedgerEntry[]; total: number }>(
+          `/admin/ledger?month=${month}&page=${ledgerPage}&limit=10`
+        ),
         apiFetch<{ notifications: PaymentNotification[] }>('/admin/notifications'),
       ]);
 
       setDashboard(dashRes);
       setSubmissions(subRes.submissions);
+      setSubmissionsTotal(subRes.total ?? subRes.submissions.length);
       setWorkers(workersRes.workers);
+      setWorkersTotal(workersRes.total ?? workersRes.workers.length);
       setAllClients(clientsRes.clients);
+      setClientsTotal(clientsRes.total ?? clientsRes.clients.length);
       setLedgerEntries(ledgerRes.entries || []);
+      setLedgerTotal(ledgerRes.total ?? (ledgerRes.entries || []).length);
       setNotifications(notifRes.notifications || []);
 
       const nextDefaults: Record<ProductType, number> = {
@@ -278,7 +313,17 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
     } finally {
       setLoading(false);
     }
-  }, [month, statusFilter]);
+  }, [
+    month,
+    statusFilter,
+    clientsPage,
+    clientSearchQuery,
+    submissionsPage,
+    workersPage,
+    workerStatusFilter,
+    workerSearchQuery,
+    ledgerPage,
+  ]);
 
   useEffect(() => {
     loadAll();
@@ -917,7 +962,9 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
                               </tr>
                             </thead>
                             <tbody>
-                              {dashboard.workers_summary.map((w) => (
+                              {dashboard.workers_summary
+                                .slice((dashboardWorkersPage - 1) * 10, dashboardWorkersPage * 10)
+                                .map((w) => (
                                 <tr key={w.id}>
                                   <td>
                                     <div style={{ fontWeight: 500 }}>{w.full_name}</div>
@@ -940,6 +987,11 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
                           </table>
                         </div>
                       )}
+                      <Pagination
+                        page={dashboardWorkersPage}
+                        total={dashboard.workers_summary.length}
+                        onPageChange={setDashboardWorkersPage}
+                      />
                     </div>
 
                     <div className="card">
@@ -976,17 +1028,7 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
             </>
           )}
 
-          {tab === 'clients' && (() => {
-            const q = clientSearchQuery.trim().toLowerCase();
-            const filteredClients = q
-              ? allClients.filter(
-                  (c) =>
-                    c.client_name.toLowerCase().includes(q) ||
-                    c.phone.toLowerCase().includes(q)
-                )
-              : allClients;
-
-            return (
+          {tab === 'clients' && (
               <>
                 <div className="section-header">
                   <h1 className="section-title">Clients</h1>
@@ -996,6 +1038,7 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
                   className="search-form"
                   onSubmit={(e) => {
                     e.preventDefault();
+                    setClientsPage(1);
                     setClientSearchQuery(clientSearchInput);
                   }}
                 >
@@ -1008,7 +1051,10 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
                       value={clientSearchInput}
                       onChange={(e) => {
                         setClientSearchInput(e.target.value);
-                        if (!e.target.value) setClientSearchQuery('');
+                        if (!e.target.value) {
+                          setClientsPage(1);
+                          setClientSearchQuery('');
+                        }
                       }}
                     />
                     {clientSearchInput && (
@@ -1018,6 +1064,7 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
                         aria-label="Clear search"
                         onClick={() => {
                           setClientSearchInput('');
+                          setClientsPage(1);
                           setClientSearchQuery('');
                         }}
                       >
@@ -1031,25 +1078,26 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
                 </form>
 
                 <div className="card">
-                  {filteredClients.length === 0 ? (
+                  {allClients.length === 0 ? (
                     <div className="empty-state">
-                      {q ? 'No matching clients found.' : 'No active clients yet.'}
+                      {clientSearchQuery.trim() ? 'No matching clients found.' : 'No active clients yet.'}
                     </div>
                   ) : (
-                    <div className="table-wrap">
-                      <table className="approvals-table clients-table">
-                        <thead>
-                          <tr>
-                            <th>Client</th>
-                            <th>Worker</th>
-                            <th>Product</th>
-                            <th>Amount</th>
-                            <th>Commission</th>
-                            <th>Action</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {filteredClients.map((c) => {
+                    <>
+                      <div className="table-wrap">
+                        <table className="approvals-table clients-table">
+                          <thead>
+                            <tr>
+                              <th>Client</th>
+                              <th>Worker</th>
+                              <th>Product</th>
+                              <th>Amount</th>
+                              <th>Commission</th>
+                              <th>Action</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {allClients.map((c) => {
                             const isEditingAmt = editingClientId === c.id;
                             return (
                               <tr key={c.id}>
@@ -1138,11 +1186,16 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
                         </tbody>
                       </table>
                     </div>
+                    <Pagination
+                      page={clientsPage}
+                      total={clientsTotal}
+                      onPageChange={setClientsPage}
+                    />
+                    </>
                   )}
                 </div>
               </>
-            );
-          })()}
+          )}
 
           {tab === 'approvals' && (
             <>
@@ -1154,7 +1207,10 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
                       key={status}
                       type="button"
                       className={`filter-tab ${statusFilter === status ? 'active' : ''}`}
-                      onClick={() => setStatusFilter(status)}
+                      onClick={() => {
+                        setSubmissionsPage(1);
+                        setStatusFilter(status);
+                      }}
                     >
                       {status.charAt(0).toUpperCase() + status.slice(1)}
                     </button>
@@ -1166,6 +1222,7 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
                 {sortedSubmissions.length === 0 ? (
                   <div className="empty-state">No {statusFilter === 'all' ? '' : statusFilter} submissions.</div>
                 ) : (
+                  <>
                   <div className="table-wrap">
                     <table className="approvals-table">
                       <thead>
@@ -1221,6 +1278,12 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
                       </tbody>
                     </table>
                   </div>
+                  <Pagination
+                    page={submissionsPage}
+                    total={submissionsTotal}
+                    onPageChange={setSubmissionsPage}
+                  />
+                  </>
                 )}
               </div>
             </>
@@ -1236,7 +1299,10 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
                       key={status}
                       type="button"
                       className={`filter-tab ${workerStatusFilter === status ? 'active' : ''}`}
-                      onClick={() => setWorkerStatusFilter(status)}
+                      onClick={() => {
+                        setWorkersPage(1);
+                        setWorkerStatusFilter(status);
+                      }}
                     >
                       {status.charAt(0).toUpperCase() + status.slice(1)}
                     </button>
@@ -1373,6 +1439,7 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
                 className="search-form"
                 onSubmit={(e) => {
                   e.preventDefault();
+                  setWorkersPage(1);
                   setWorkerSearchQuery(workerSearchInput);
                 }}
               >
@@ -1385,7 +1452,10 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
                     value={workerSearchInput}
                     onChange={(e) => {
                       setWorkerSearchInput(e.target.value);
-                      if (!e.target.value) setWorkerSearchQuery('');
+                      if (!e.target.value) {
+                        setWorkersPage(1);
+                        setWorkerSearchQuery('');
+                      }
                     }}
                   />
                   {workerSearchInput && (
@@ -1395,6 +1465,7 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
                       aria-label="Clear search"
                       onClick={() => {
                         setWorkerSearchInput('');
+                        setWorkersPage(1);
                         setWorkerSearchQuery('');
                       }}
                     >
@@ -1408,30 +1479,12 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
               </form>
 
               <div className="card">
-                {(() => {
-                  const q = workerSearchQuery.trim().toLowerCase();
-                  const filteredWorkers = workers
-                    .filter((w) => {
-                      if (workerStatusFilter === 'active' && !w.is_active) return false;
-                      if (workerStatusFilter === 'inactive' && w.is_active) return false;
-                      if (!q) return true;
-                      return (
-                        w.full_name.toLowerCase().includes(q) ||
-                        w.user_id.toLowerCase().includes(q) ||
-                        (w.phone || '').toLowerCase().includes(q)
-                      );
-                    })
-                    .sort((a, b) => Number(b.is_active) - Number(a.is_active));
-
-                  if (filteredWorkers.length === 0) {
-                    return (
-                      <div className="empty-state">
-                        {q ? 'No matching workers found.' : 'No workers yet.'}
-                      </div>
-                    );
-                  }
-
-                  return (
+                {workers.length === 0 ? (
+                  <div className="empty-state">
+                    {workerSearchQuery.trim() ? 'No matching workers found.' : 'No workers yet.'}
+                  </div>
+                ) : (
+                  <>
                   <div className="table-wrap">
                     <table className="approvals-table">
                       <thead>
@@ -1444,7 +1497,7 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
                         </tr>
                       </thead>
                       <tbody>
-                        {filteredWorkers.map((w) => (
+                        {workers.map((w) => (
                           <tr
                             key={w.id}
                             className="row-clickable"
@@ -1531,8 +1584,13 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
                       </tbody>
                     </table>
                   </div>
-                  );
-                })()}
+                  <Pagination
+                    page={workersPage}
+                    total={workersTotal}
+                    onPageChange={setWorkersPage}
+                  />
+                  </>
+                )}
               </div>
 
               {selectedWorker && (
@@ -1667,6 +1725,7 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
                 {ledgerEntries.length === 0 ? (
                   <div className="empty-state">No workers found.</div>
                 ) : (
+                  <>
                   <div className="table-wrap">
                     <table className="approvals-table">
                       <thead>
@@ -1729,6 +1788,12 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
                       </tbody>
                     </table>
                   </div>
+                  <Pagination
+                    page={ledgerPage}
+                    total={ledgerTotal}
+                    onPageChange={setLedgerPage}
+                  />
+                  </>
                 )}
               </div>
             </>
@@ -1799,6 +1864,7 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
                 {workers.length === 0 ? (
                   <div className="empty-state">No workers created yet.</div>
                 ) : (
+                  <>
                   <div className="table-wrap">
                     <table className="approvals-table rates-table">
                       <thead>
@@ -1892,6 +1958,12 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
                       </tbody>
                     </table>
                   </div>
+                  <Pagination
+                    page={workersPage}
+                    total={workersTotal}
+                    onPageChange={setWorkersPage}
+                  />
+                  </>
                 )}
               </div>
             </>
