@@ -640,4 +640,64 @@ router.post('/ledger/mark-paid', async (req, res) => {
   return res.json({ payment: data });
 });
 
+// Pending payment notifications for completed months (triggers from the 1st week of the next month until paid)
+router.get('/notifications', async (_req, res) => {
+  const now = new Date();
+  const currentMonth = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+
+  const [workersRes, submissionsRes, paymentsRes] = await Promise.all([
+    supabase.from('users').select('id, user_id, full_name').eq('role', 'worker'),
+    supabase
+      .from('client_submissions')
+      .select('worker_id, calculated_commission, status, is_active, approved_at')
+      .eq('status', 'approved'),
+    supabase.from('worker_payments').select('worker_id, month').eq('status', 'paid'),
+  ]);
+
+  if (workersRes.error || submissionsRes.error) {
+    return res.status(500).json({ error: 'Failed to load notifications' });
+  }
+
+  const workerMap = new Map();
+  for (const w of workersRes.data || []) {
+    workerMap.set(w.id, w);
+  }
+
+  const paidSet = new Set();
+  for (const p of paymentsRes.error ? [] : paymentsRes.data || []) {
+    paidSet.add(`${p.worker_id}_${p.month}`);
+  }
+
+  const dueMap = new Map();
+  for (const sub of submissionsRes.data || []) {
+    if (sub.is_active === false || !sub.approved_at) continue;
+    const month = String(sub.approved_at).slice(0, 7);
+    if (month >= currentMonth) continue;
+    const key = `${sub.worker_id}_${month}`;
+    if (paidSet.has(key)) continue;
+
+    const prev = dueMap.get(key) || { worker_id: sub.worker_id, month, amount: 0 };
+    prev.amount += Number(sub.calculated_commission || 0);
+    dueMap.set(key, prev);
+  }
+
+  const notifications = [];
+  for (const [key, item] of dueMap.entries()) {
+    if (item.amount <= 0) continue;
+    const w = workerMap.get(item.worker_id);
+    if (!w) continue;
+    notifications.push({
+      id: key,
+      worker_id: item.worker_id,
+      user_id: w.user_id,
+      full_name: w.full_name,
+      month: item.month,
+      amount: Number(item.amount.toFixed(2)),
+    });
+  }
+
+  notifications.sort((a, b) => b.month.localeCompare(a.month));
+  return res.json({ notifications });
+});
+
 export default router;

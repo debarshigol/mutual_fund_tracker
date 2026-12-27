@@ -1,9 +1,10 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
-import { LayoutDashboard, Briefcase, CheckSquare, Users, Percent, LogOut, FileText, X, Search, Eye, EyeOff, Trash2, RotateCcw, Share2, Pencil, Receipt } from 'lucide-react';
+import { LayoutDashboard, Briefcase, CheckSquare, Users, Percent, LogOut, FileText, X, Search, Eye, EyeOff, Trash2, RotateCcw, Share2, Pencil, Receipt, Bell } from 'lucide-react';
 import {
   apiFetch,
   AuthUser,
   formatINR,
+  formatMonthLabel,
   getCurrentMonth,
   PRODUCT_LABELS,
   PRODUCT_TYPES,
@@ -111,6 +112,15 @@ interface LedgerEntry {
   receipt_id: string | null;
 }
 
+interface PaymentNotification {
+  id: string;
+  worker_id: string;
+  user_id: string;
+  full_name: string;
+  month: string;
+  amount: number;
+}
+
 type AdminTab = 'dashboard' | 'clients' | 'approvals' | 'workers' | 'ledger' | 'commission';
 
 export function AdminPortal({ user, onLogout }: AdminPortalProps) {
@@ -168,6 +178,8 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
   // Worker tagged clients & all active clients
   const [allClients, setAllClients] = useState<WorkerClient[]>([]);
   const [ledgerEntries, setLedgerEntries] = useState<LedgerEntry[]>([]);
+  const [notifications, setNotifications] = useState<PaymentNotification[]>([]);
+  const [notifOpen, setNotifOpen] = useState(false);
   const [clientSearchInput, setClientSearchInput] = useState('');
   const [clientSearchQuery, setClientSearchQuery] = useState('');
   const [selectedWorker, setSelectedWorker] = useState<WorkerUser | null>(null);
@@ -197,7 +209,7 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
     setLoading(true);
     setError('');
     try {
-      const [dashRes, subRes, workersRes, ratesRes, clientsRes, ledgerRes] = await Promise.all([
+      const [dashRes, subRes, workersRes, ratesRes, clientsRes, ledgerRes, notifRes] = await Promise.all([
         apiFetch<AdminDashboardData>(`/admin/dashboard?month=${month}`),
         apiFetch<{ submissions: AdminSubmission[] }>(`/admin/submissions?status=${statusFilter}`),
         apiFetch<{ workers: WorkerUser[] }>('/admin/workers'),
@@ -207,6 +219,7 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
         }>('/admin/commission-rates'),
         apiFetch<{ clients: WorkerClient[] }>('/admin/clients'),
         apiFetch<{ entries: LedgerEntry[] }>(`/admin/ledger?month=${month}`),
+        apiFetch<{ notifications: PaymentNotification[] }>('/admin/notifications'),
       ]);
 
       setDashboard(dashRes);
@@ -214,6 +227,7 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
       setWorkers(workersRes.workers);
       setAllClients(clientsRes.clients);
       setLedgerEntries(ledgerRes.entries || []);
+      setNotifications(notifRes.notifications || []);
 
       const nextDefaults: Record<ProductType, number> = {
         mf_sip: 0,
@@ -608,6 +622,53 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
           <span className="topbar-title">Meinvest Admin</span>
         </div>
         <div className="topbar-right">
+          <div className="notif-wrap">
+            <button
+              type="button"
+              className="notif-btn"
+              aria-label="Notifications"
+              onClick={() => setNotifOpen((prev) => !prev)}
+            >
+              <Bell size={17} />
+              {notifications.length > 0 && (
+                <span className="notif-badge tabular">{notifications.length}</span>
+              )}
+            </button>
+
+            {notifOpen && (
+              <div className="notif-dropdown">
+                <div className="notif-header">Pending Payments</div>
+                {notifications.length === 0 ? (
+                  <div className="empty-state" style={{ padding: '20px 14px' }}>
+                    No pending payments due.
+                  </div>
+                ) : (
+                  notifications.map((n) => (
+                    <button
+                      key={n.id}
+                      type="button"
+                      className="notif-item"
+                      onClick={() => {
+                        setMonth(n.month);
+                        setTab('ledger');
+                        setNotifOpen(false);
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontWeight: 500, fontSize: 13 }}>{n.full_name}</div>
+                        <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                          {formatMonthLabel(n.month)} &middot; {n.user_id}
+                        </div>
+                      </div>
+                      <div className="tabular" style={{ fontWeight: 600, fontSize: 13, color: 'var(--danger)' }}>
+                        {formatINR(n.amount)}
+                      </div>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
           <span className="user-pill">{user.full_name}</span>
           <button type="button" className="btn btn-secondary btn-sm" onClick={onLogout}>
             <LogOut size={14} />
