@@ -100,6 +100,7 @@ export function WorkerPortal({ user, onLogout }: WorkerPortalProps) {
   const [submitting, setSubmitting] = useState(false);
   const [submitSuccess, setSubmitSuccess] = useState('');
   const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -141,6 +142,21 @@ export function WorkerPortal({ user, onLogout }: WorkerPortalProps) {
     /^[0-9]+$/.test(investmentAmount) &&
     Number(investmentAmount) > 0 &&
     (hasBank || hasPan || hasVoter || hasAadhar);
+
+  function resetNewClientForm() {
+    setClientName('');
+    setPhone('');
+    setEmail('');
+    setAddress('');
+    setProductType('mf_sip');
+    setInvestmentAmount('');
+    setHasBank(false);
+    setHasPan(false);
+    setHasVoter(false);
+    setHasAadhar(false);
+    setError('');
+    setSubmitSuccess('');
+  }
 
   function handleClientSubmit(e: FormEvent) {
     e.preventDefault();
@@ -353,6 +369,7 @@ export function WorkerPortal({ user, onLogout }: WorkerPortalProps) {
                         id="client_name"
                         className="input"
                         type="text"
+                        placeholder="Enter client full name"
                         value={clientName}
                         onChange={(e) => setClientName(e.target.value.replace(/[^a-zA-Z\s]/g, ''))}
                         required
@@ -383,6 +400,7 @@ export function WorkerPortal({ user, onLogout }: WorkerPortalProps) {
                         id="client_email"
                         className="input"
                         type="email"
+                        placeholder="client@example.com"
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
                         required
@@ -418,6 +436,7 @@ export function WorkerPortal({ user, onLogout }: WorkerPortalProps) {
                       className="input tabular"
                       type="text"
                       inputMode="numeric"
+                      placeholder="e.g. 5000"
                       value={investmentAmount}
                       onChange={(e) => setInvestmentAmount(e.target.value.replace(/[^0-9]/g, ''))}
                       required
@@ -431,6 +450,7 @@ export function WorkerPortal({ user, onLogout }: WorkerPortalProps) {
                     <textarea
                       id="client_address"
                       className="textarea"
+                      placeholder="House/Flat no., Street, City, PIN"
                       value={address}
                       onChange={(e) => setAddress(e.target.value)}
                       required
@@ -477,13 +497,21 @@ export function WorkerPortal({ user, onLogout }: WorkerPortalProps) {
                     </div>
                   </div>
 
-                  <div>
+                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                     <button
                       type="submit"
                       className="btn btn-primary"
                       disabled={submitting || !isNewClientValid}
                     >
                       {submitting ? 'Submitting...' : 'Proceed to Submit'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      disabled={submitting}
+                      onClick={() => setConfirmResetOpen(true)}
+                    >
+                      Reset
                     </button>
                   </div>
                 </form>
@@ -741,6 +769,17 @@ export function WorkerPortal({ user, onLogout }: WorkerPortalProps) {
         loading={submitting}
         onCancel={() => setConfirmSubmitOpen(false)}
         onConfirm={executeClientSubmit}
+      />
+      <ConfirmModal
+        open={confirmResetOpen}
+        message="Are you sure you want to reset all fields?"
+        confirmLabel="Yes, Reset"
+        confirmVariant="reject"
+        onCancel={() => setConfirmResetOpen(false)}
+        onConfirm={() => {
+          resetNewClientForm();
+          setConfirmResetOpen(false);
+        }}
       />
     </div>
   );
