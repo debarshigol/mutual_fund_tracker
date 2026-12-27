@@ -621,50 +621,35 @@ router.put('/commission-rates', async (req, res) => {
   return res.json({ rates: data || [] });
 });
 
-// Monthly ledger across workers (paginated by worker, 10 per page)
+// Monthly ledger across workers (sorted by highest commission first, paginated 10 per page)
 router.get('/ledger', async (req, res) => {
   const { label: selectedMonth, startIso, endIso } = getMonthRange(req.query.month);
   const { page, limit, from, to } = getPagination(req.query);
 
-  const workersRes = await supabase
-    .from('users')
-    .select('id, user_id, full_name, is_active', { count: 'exact' })
-    .eq('role', 'worker')
-    .order('is_active', { ascending: false })
-    .order('created_at', { ascending: false })
-    .range(from, to);
-
-  if (workersRes.error) {
-    return res.status(500).json({ error: 'Failed to load ledger' });
-  }
-
-  const workers = workersRes.data || [];
-  const total = workersRes.count ?? 0;
-  const workerIds = workers.map((w) => w.id);
-
-  if (workerIds.length === 0) {
-    return res.json({ selected_month: selectedMonth, entries: [], total, page, limit });
-  }
-
-  const [submissionsRes, paymentsRes] = await Promise.all([
+  const [workersRes, submissionsRes, paymentsRes] = await Promise.all([
+    supabase
+      .from('users')
+      .select('id, user_id, full_name, is_active')
+      .eq('role', 'worker')
+      .order('created_at', { ascending: false }),
     supabase
       .from('client_submissions')
       .select('worker_id, investment_amount, calculated_commission, status, is_active, approved_at')
-      .in('worker_id', workerIds)
       .eq('status', 'approved')
       .gte('approved_at', startIso)
       .lt('approved_at', endIso),
     supabase
       .from('worker_payments')
       .select('id, worker_id, month, amount, status, note, paid_at')
-      .in('worker_id', workerIds)
       .eq('month', selectedMonth),
   ]);
 
-  if (submissionsRes.error) {
+  if (workersRes.error || submissionsRes.error) {
     return res.status(500).json({ error: 'Failed to load ledger' });
   }
 
+  const workers = workersRes.data || [];
+  const total = workers.length;
   const submissions = submissionsRes.data || [];
   const payments = paymentsRes.error ? [] : paymentsRes.data || [];
 
@@ -687,23 +672,30 @@ router.get('/ledger', async (req, res) => {
     }
   }
 
-  const entries = workers.map((w) => {
-    const totals = salesMap.get(w.id) || { sales: 0, commission: 0 };
-    const pay = paymentMap.get(w.id);
-    return {
-      worker_id: w.id,
-      user_id: w.user_id,
-      full_name: w.full_name,
-      is_active: w.is_active,
-      monthly_sales: Number(totals.sales.toFixed(2)),
-      monthly_commission: Number(totals.commission.toFixed(2)),
-      payment_status: pay ? 'paid' : 'unpaid',
-      paid_amount: pay ? Number(pay.amount) : null,
-      paid_at: pay ? pay.paid_at : null,
-      note: pay ? pay.note : null,
-      receipt_id: pay ? pay.id : null,
-    };
-  });
+  const allEntries = workers
+    .map((w) => {
+      const totals = salesMap.get(w.id) || { sales: 0, commission: 0 };
+      const pay = paymentMap.get(w.id);
+      const effectiveCommission = pay ? Number(pay.amount) : Number(totals.commission.toFixed(2));
+      return {
+        worker_id: w.id,
+        user_id: w.user_id,
+        full_name: w.full_name,
+        is_active: w.is_active,
+        monthly_sales: Number(totals.sales.toFixed(2)),
+        monthly_commission: Number(totals.commission.toFixed(2)),
+        payment_status: pay ? 'paid' : 'unpaid',
+        paid_amount: pay ? Number(pay.amount) : null,
+        paid_at: pay ? pay.paid_at : null,
+        note: pay ? pay.note : null,
+        receipt_id: pay ? pay.id : null,
+        _sortComm: effectiveCommission,
+      };
+    })
+    .sort((a, b) => b._sortComm - a._sortComm || b.monthly_sales - a.monthly_sales)
+    .map(({ _sortComm, ...rest }) => rest);
+
+  const entries = allEntries.slice(from, to + 1);
 
   return res.json({
     selected_month: selectedMonth,
