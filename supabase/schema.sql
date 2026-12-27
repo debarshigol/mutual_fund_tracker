@@ -10,6 +10,9 @@ create table if not exists public.users (
   plain_password text,
   full_name text not null,
   phone text,
+  bank_account_number text,
+  ifsc_code text,
+  branch_name text,
   role text not null check (role in ('admin', 'worker')),
   is_active boolean not null default true,
   created_at timestamptz not null default now()

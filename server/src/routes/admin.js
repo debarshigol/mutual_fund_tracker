@@ -130,7 +130,7 @@ router.get('/dashboard', async (req, res) => {
 router.get('/workers', async (_req, res) => {
   const { data, error } = await supabase
     .from('users')
-    .select('id, user_id, full_name, phone, plain_password, is_active, created_at')
+    .select('id, user_id, full_name, phone, plain_password, bank_account_number, ifsc_code, branch_name, is_active, created_at')
     .eq('role', 'worker')
     .order('created_at', { ascending: false });
 
@@ -142,9 +142,17 @@ router.get('/workers', async (_req, res) => {
 
 // Create a worker account
 router.post('/workers', async (req, res) => {
-  const { user_id, password, full_name, phone } = req.body || {};
-  if (!user_id || !password || !full_name) {
-    return res.status(400).json({ error: 'Full name, user ID, and password are required' });
+  const {
+    user_id,
+    password,
+    full_name,
+    phone,
+    bank_account_number,
+    ifsc_code,
+    branch_name,
+  } = req.body || {};
+  if (!user_id || !password || !full_name || !phone || !String(phone).trim()) {
+    return res.status(400).json({ error: 'Full name, phone, user ID, and password are required' });
   }
 
   const cleanUserId = String(user_id).trim();
@@ -171,11 +179,14 @@ router.post('/workers', async (req, res) => {
       password_hash: passwordHash,
       plain_password: String(password),
       full_name: cleanName,
-      phone: phone ? String(phone).trim() : null,
+      phone: String(phone).trim(),
+      bank_account_number: bank_account_number ? String(bank_account_number).trim() : null,
+      ifsc_code: ifsc_code ? String(ifsc_code).trim().toUpperCase() : null,
+      branch_name: branch_name ? String(branch_name).trim() : null,
       role: 'worker',
       is_active: true,
     })
-    .select('id, user_id, full_name, phone, plain_password, is_active, created_at')
+    .select('id, user_id, full_name, phone, plain_password, bank_account_number, ifsc_code, branch_name, is_active, created_at')
     .single();
 
   if (error) {
@@ -185,15 +196,46 @@ router.post('/workers', async (req, res) => {
   return res.status(201).json({ worker: data });
 });
 
-// Update worker (activate/deactivate or reset password)
+// Update worker (activate/deactivate, edit profile/bank details, or reset password)
 router.patch('/workers/:id', async (req, res) => {
   const { id } = req.params;
-  const { is_active, full_name, phone, password } = req.body || {};
+  const {
+    is_active,
+    full_name,
+    phone,
+    user_id,
+    password,
+    bank_account_number,
+    ifsc_code,
+    branch_name,
+  } = req.body || {};
 
   const updates = {};
   if (typeof is_active === 'boolean') updates.is_active = is_active;
   if (typeof full_name === 'string' && full_name.trim()) updates.full_name = full_name.trim();
   if (typeof phone === 'string') updates.phone = phone.trim() || null;
+  if (typeof user_id === 'string' && user_id.trim()) {
+    const cleanUid = user_id.trim();
+    const { data: conflict } = await supabase
+      .from('users')
+      .select('id')
+      .eq('user_id', cleanUid)
+      .neq('id', id)
+      .maybeSingle();
+    if (conflict) {
+      return res.status(409).json({ error: 'User ID already exists' });
+    }
+    updates.user_id = cleanUid;
+  }
+  if (typeof bank_account_number === 'string') {
+    updates.bank_account_number = bank_account_number.trim() || null;
+  }
+  if (typeof ifsc_code === 'string') {
+    updates.ifsc_code = ifsc_code.trim() ? ifsc_code.trim().toUpperCase() : null;
+  }
+  if (typeof branch_name === 'string') {
+    updates.branch_name = branch_name.trim() || null;
+  }
   if (typeof password === 'string' && password.length >= 4) {
     updates.password_hash = await bcrypt.hash(password, 10);
     updates.plain_password = password;
@@ -208,7 +250,7 @@ router.patch('/workers/:id', async (req, res) => {
     .update(updates)
     .eq('id', id)
     .eq('role', 'worker')
-    .select('id, user_id, full_name, phone, plain_password, is_active, created_at')
+    .select('id, user_id, full_name, phone, plain_password, bank_account_number, ifsc_code, branch_name, is_active, created_at')
     .maybeSingle();
 
   if (error || !data) {

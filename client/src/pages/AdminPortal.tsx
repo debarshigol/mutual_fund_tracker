@@ -78,6 +78,9 @@ interface WorkerUser {
   full_name: string;
   phone: string | null;
   plain_password?: string | null;
+  bank_account_number?: string | null;
+  ifsc_code?: string | null;
+  branch_name?: string | null;
   is_active: boolean;
   created_at: string;
 }
@@ -164,6 +167,9 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
   const [newPassword, setNewPassword] = useState('');
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [newPhone, setNewPhone] = useState('');
+  const [newBankAccount, setNewBankAccount] = useState('');
+  const [newIfscCode, setNewIfscCode] = useState('');
+  const [newBranchName, setNewBranchName] = useState('');
   const [creatingWorker, setCreatingWorker] = useState(false);
 
   // Commission saving
@@ -195,6 +201,18 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
   const [workerSearchInput, setWorkerSearchInput] = useState('');
   const [workerSearchQuery, setWorkerSearchQuery] = useState('');
   const [workerStatusFilter, setWorkerStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+
+  // Edit worker modal
+  const [editWorker, setEditWorker] = useState<WorkerUser | null>(null);
+  const [editWorkerForm, setEditWorkerForm] = useState({
+    full_name: '',
+    phone: '',
+    user_id: '',
+    password: '',
+    bank_account_number: '',
+    ifsc_code: '',
+    branch_name: '',
+  });
 
   // Generic action confirmation modal
   const [pendingConfirm, setPendingConfirm] = useState<{
@@ -301,8 +319,18 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
     return 0;
   });
 
+  const isCreateWorkerValid =
+    newFullName.trim().length > 0 &&
+    newPhone.trim().length > 0 &&
+    newUserId.trim().length >= 3 &&
+    newPassword.length >= 4;
+
   function handleCreateWorker(e: FormEvent) {
     e.preventDefault();
+    if (!isCreateWorkerValid) {
+      setError('Full name, phone, user ID (min 3 chars), and password (min 4 chars) are required.');
+      return;
+    }
     setPendingConfirm({
       message: `Are you sure you want to create worker account "${newFullName}" (${newUserId})?`,
       confirmLabel: 'Yes, Create Worker',
@@ -319,18 +347,79 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
               user_id: newUserId,
               password: newPassword,
               phone: newPhone,
+              bank_account_number: newBankAccount,
+              ifsc_code: newIfscCode,
+              branch_name: newBranchName,
             }),
           });
           setNewFullName('');
           setNewUserId('');
           setNewPassword('');
           setNewPhone('');
+          setNewBankAccount('');
+          setNewIfscCode('');
+          setNewBranchName('');
           setNotice('Worker account created.');
           await loadAll();
         } catch (err) {
           setError(err instanceof Error ? err.message : 'Failed to create worker');
         } finally {
           setCreatingWorker(false);
+        }
+      },
+    });
+  }
+
+  function handleOpenEditWorker(worker: WorkerUser) {
+    setEditWorker(worker);
+    setEditWorkerForm({
+      full_name: worker.full_name,
+      phone: worker.phone || '',
+      user_id: worker.user_id,
+      password: '',
+      bank_account_number: worker.bank_account_number || '',
+      ifsc_code: worker.ifsc_code || '',
+      branch_name: worker.branch_name || '',
+    });
+  }
+
+  function handleSaveEditWorker(e: FormEvent) {
+    e.preventDefault();
+    if (!editWorker) return;
+    if (!editWorkerForm.full_name.trim() || !editWorkerForm.phone.trim() || !editWorkerForm.user_id.trim()) {
+      setError('Full name, phone, and user ID are required.');
+      return;
+    }
+    const target = editWorker;
+    const payload: Record<string, string> = {
+      full_name: editWorkerForm.full_name.trim(),
+      phone: editWorkerForm.phone.trim(),
+      user_id: editWorkerForm.user_id.trim(),
+      bank_account_number: editWorkerForm.bank_account_number.trim(),
+      ifsc_code: editWorkerForm.ifsc_code.trim(),
+      branch_name: editWorkerForm.branch_name.trim(),
+    };
+    if (editWorkerForm.password.length >= 4) {
+      payload.password = editWorkerForm.password;
+    }
+
+    setPendingConfirm({
+      message: `Are you sure you want to save changes for "${target.full_name}"?`,
+      confirmLabel: 'Yes, Save Changes',
+      variant: 'primary',
+      onConfirm: async () => {
+        setError('');
+        setNotice('');
+        try {
+          await apiFetch(`/admin/workers/${target.id}`, {
+            method: 'PATCH',
+            body: JSON.stringify(payload),
+          });
+          setEditWorker(null);
+          setNotice(`Updated worker "${payload.full_name}".`);
+          await loadAll();
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Failed to update worker');
         }
       },
     });
@@ -1202,7 +1291,7 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
                     </div>
                     <div className="field">
                       <label className="field-label" htmlFor="w_phone">
-                        Phone
+                        Phone *
                       </label>
                       <input
                         id="w_phone"
@@ -1210,11 +1299,52 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
                         type="tel"
                         value={newPhone}
                         onChange={(e) => setNewPhone(e.target.value)}
+                        required
+                      />
+                    </div>
+                    <div className="field">
+                      <label className="field-label" htmlFor="w_bank">
+                        Bank Account Number
+                      </label>
+                      <input
+                        id="w_bank"
+                        className="input tabular"
+                        type="text"
+                        value={newBankAccount}
+                        onChange={(e) => setNewBankAccount(e.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label className="field-label" htmlFor="w_ifsc">
+                        IFSC Code
+                      </label>
+                      <input
+                        id="w_ifsc"
+                        className="input"
+                        type="text"
+                        value={newIfscCode}
+                        onChange={(e) => setNewIfscCode(e.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label className="field-label" htmlFor="w_branch">
+                        Branch Name
+                      </label>
+                      <input
+                        id="w_branch"
+                        className="input"
+                        type="text"
+                        value={newBranchName}
+                        onChange={(e) => setNewBranchName(e.target.value)}
                       />
                     </div>
                   </div>
                   <div>
-                    <button type="submit" className="btn btn-primary" disabled={creatingWorker}>
+                    <button
+                      type="submit"
+                      className="btn btn-primary"
+                      disabled={creatingWorker || !isCreateWorkerValid}
+                    >
                       {creatingWorker ? 'Creating...' : 'Create Worker'}
                     </button>
                   </div>
@@ -1322,6 +1452,18 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
                                 >
                                   Clients
                                 </button>
+                                <div className="doc-tooltip-wrap">
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-sm"
+                                    style={{ padding: '6px 8px' }}
+                                    aria-label="Edit"
+                                    onClick={() => handleOpenEditWorker(w)}
+                                  >
+                                    <Pencil size={15} />
+                                  </button>
+                                  <div className="doc-tooltip">Edit</div>
+                                </div>
                                 <div className="doc-tooltip-wrap">
                                   <button
                                     type="button"
@@ -2009,6 +2151,18 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
                   {new Date(detailWorker.created_at).toLocaleDateString()}
                 </div>
               </div>
+              <div>
+                <div className="detail-label">Bank Account</div>
+                <div className="detail-val tabular">{detailWorker.bank_account_number || '—'}</div>
+              </div>
+              <div>
+                <div className="detail-label">IFSC Code</div>
+                <div className="detail-val">{detailWorker.ifsc_code || '—'}</div>
+              </div>
+              <div>
+                <div className="detail-label">Branch Name</div>
+                <div className="detail-val">{detailWorker.branch_name || '—'}</div>
+              </div>
             </div>
 
             <form
@@ -2079,6 +2233,113 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
                 {shareCopied ? 'Copied!' : 'Copy Text'}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {editWorker && (
+        <div className="modal-backdrop" onClick={() => setEditWorker(null)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div style={{ fontSize: 16, fontWeight: 600 }}>
+                Edit Worker — {editWorker.full_name}
+              </div>
+              <button
+                type="button"
+                className="month-btn"
+                onClick={() => setEditWorker(null)}
+                aria-label="Close"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditWorker} className="form-stack">
+              <div className="form-grid">
+                <div className="field">
+                  <label className="field-label">Full Name *</label>
+                  <input
+                    className="input"
+                    type="text"
+                    value={editWorkerForm.full_name}
+                    onChange={(e) => setEditWorkerForm((p) => ({ ...p, full_name: e.target.value }))}
+                    required
+                  />
+                </div>
+                <div className="field">
+                  <label className="field-label">Phone *</label>
+                  <input
+                    className="input"
+                    type="tel"
+                    value={editWorkerForm.phone}
+                    onChange={(e) => setEditWorkerForm((p) => ({ ...p, phone: e.target.value }))}
+                    required
+                  />
+                </div>
+                <div className="field">
+                  <label className="field-label">User ID *</label>
+                  <input
+                    className="input"
+                    type="text"
+                    value={editWorkerForm.user_id}
+                    onChange={(e) => setEditWorkerForm((p) => ({ ...p, user_id: e.target.value }))}
+                    required
+                  />
+                </div>
+                <div className="field">
+                  <label className="field-label">New Password (optional)</label>
+                  <input
+                    className="input"
+                    type="text"
+                    placeholder="Leave blank to keep current"
+                    value={editWorkerForm.password}
+                    onChange={(e) => setEditWorkerForm((p) => ({ ...p, password: e.target.value }))}
+                  />
+                </div>
+                <div className="field">
+                  <label className="field-label">Bank Account Number</label>
+                  <input
+                    className="input tabular"
+                    type="text"
+                    value={editWorkerForm.bank_account_number}
+                    onChange={(e) =>
+                      setEditWorkerForm((p) => ({ ...p, bank_account_number: e.target.value }))
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label className="field-label">IFSC Code</label>
+                  <input
+                    className="input"
+                    type="text"
+                    value={editWorkerForm.ifsc_code}
+                    onChange={(e) => setEditWorkerForm((p) => ({ ...p, ifsc_code: e.target.value }))}
+                  />
+                </div>
+              </div>
+              <div className="field">
+                <label className="field-label">Branch Name</label>
+                <input
+                  className="input"
+                  type="text"
+                  value={editWorkerForm.branch_name}
+                  onChange={(e) => setEditWorkerForm((p) => ({ ...p, branch_name: e.target.value }))}
+                />
+              </div>
+
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setEditWorker(null)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary">
+                  Save
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
