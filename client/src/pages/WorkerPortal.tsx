@@ -126,8 +126,20 @@ export function WorkerPortal({ user, onLogout }: WorkerPortalProps) {
     loadData();
   }, [loadData]);
 
+  const isNewClientValid =
+    clientName.trim().length > 0 &&
+    phone.trim().length > 0 &&
+    email.trim().length > 0 &&
+    address.trim().length > 0 &&
+    Number(investmentAmount) > 0 &&
+    (hasBank || hasPan || hasVoter || hasAadhar);
+
   function handleClientSubmit(e: FormEvent) {
     e.preventDefault();
+    if (!isNewClientValid) {
+      setError('Please fill all required fields and select at least one document.');
+      return;
+    }
     setConfirmSubmitOpen(true);
   }
 
@@ -327,7 +339,7 @@ export function WorkerPortal({ user, onLogout }: WorkerPortalProps) {
                   <div className="form-grid">
                     <div className="field">
                       <label className="field-label" htmlFor="client_name">
-                        Client Name
+                        Client Name <span style={{ color: '#dc2626' }}>*</span>
                       </label>
                       <input
                         id="client_name"
@@ -341,7 +353,7 @@ export function WorkerPortal({ user, onLogout }: WorkerPortalProps) {
 
                     <div className="field">
                       <label className="field-label" htmlFor="client_phone">
-                        Phone Number
+                        Phone Number <span style={{ color: '#dc2626' }}>*</span>
                       </label>
                       <input
                         id="client_phone"
@@ -355,7 +367,7 @@ export function WorkerPortal({ user, onLogout }: WorkerPortalProps) {
 
                     <div className="field">
                       <label className="field-label" htmlFor="client_email">
-                        Email ID
+                        Email ID <span style={{ color: '#dc2626' }}>*</span>
                       </label>
                       <input
                         id="client_email"
@@ -369,7 +381,7 @@ export function WorkerPortal({ user, onLogout }: WorkerPortalProps) {
 
                     <div className="field">
                       <label className="field-label" htmlFor="product_type">
-                        Product Type
+                        Product Type <span style={{ color: '#dc2626' }}>*</span>
                       </label>
                       <select
                         id="product_type"
@@ -388,7 +400,8 @@ export function WorkerPortal({ user, onLogout }: WorkerPortalProps) {
 
                   <div className="field">
                     <label className="field-label" htmlFor="investment_amount">
-                      {productType === 'mf_sip' ? 'Monthly SIP Amount (₹)' : 'Total Investment Size (₹)'}
+                      {productType === 'mf_sip' ? 'Monthly SIP Amount (₹)' : 'Total Investment Size (₹)'}{' '}
+                      <span style={{ color: '#dc2626' }}>*</span>
                     </label>
                     <input
                       id="investment_amount"
@@ -404,7 +417,7 @@ export function WorkerPortal({ user, onLogout }: WorkerPortalProps) {
 
                   <div className="field">
                     <label className="field-label" htmlFor="client_address">
-                      Full Address
+                      Full Address <span style={{ color: '#dc2626' }}>*</span>
                     </label>
                     <textarea
                       id="client_address"
@@ -416,7 +429,9 @@ export function WorkerPortal({ user, onLogout }: WorkerPortalProps) {
                   </div>
 
                   <div className="field">
-                    <span className="field-label">Documents Available</span>
+                    <span className="field-label">
+                      Documents Available <span style={{ color: '#dc2626' }}>*</span>
+                    </span>
                     <div className="checkbox-grid">
                       <label className="checkbox-item">
                         <input
@@ -454,7 +469,11 @@ export function WorkerPortal({ user, onLogout }: WorkerPortalProps) {
                   </div>
 
                   <div>
-                    <button type="submit" className="btn btn-primary" disabled={submitting}>
+                    <button
+                      type="submit"
+                      className="btn btn-primary"
+                      disabled={submitting || !isNewClientValid}
+                    >
                       {submitting ? 'Submitting...' : 'Proceed to Submit'}
                     </button>
                   </div>

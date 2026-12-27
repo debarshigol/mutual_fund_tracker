@@ -194,6 +194,10 @@ router.post('/submissions', async (req, res) => {
     return res.status(400).json({ error: 'All client details and product type are required' });
   }
 
+  if (!has_bank_details && !has_pan_card && !has_voter_card && !has_aadhar_card) {
+    return res.status(400).json({ error: 'At least one available document must be selected' });
+  }
+
   if (!PRODUCT_TYPES.includes(product_type)) {
     return res.status(400).json({ error: 'Invalid product type' });
   }
