@@ -125,12 +125,14 @@ router.get('/dashboard', async (req, res) => {
       monthly_commission: Number(monthlyCommissionTotal.toFixed(2)),
       by_product_type: byProductType,
     },
-    workers_summary: Array.from(workerMap.values()).map((w) => ({
-      ...w,
-      total_fund_size: Number(w.total_fund_size.toFixed(2)),
-      monthly_fund_size: Number(w.monthly_fund_size.toFixed(2)),
-      monthly_commission: Number(w.monthly_commission.toFixed(2)),
-    })),
+    workers_summary: Array.from(workerMap.values())
+      .map((w) => ({
+        ...w,
+        total_fund_size: Number(w.total_fund_size.toFixed(2)),
+        monthly_fund_size: Number(w.monthly_fund_size.toFixed(2)),
+        monthly_commission: Number(w.monthly_commission.toFixed(2)),
+      }))
+      .sort((a, b) => b.monthly_commission - a.monthly_commission || b.monthly_fund_size - a.monthly_fund_size),
   });
 });
 
