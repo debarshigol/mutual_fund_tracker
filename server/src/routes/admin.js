@@ -151,14 +151,28 @@ router.post('/workers', async (req, res) => {
     ifsc_code,
     branch_name,
   } = req.body || {};
-  if (!user_id || !password || !full_name || !phone || !String(phone).trim()) {
-    return res.status(400).json({ error: 'Full name, phone, user ID, and password are required' });
-  }
+  const cleanUserId = String(user_id || '').trim();
+  const cleanName = String(full_name || '').trim();
+  const cleanPhone = String(phone || '').replace(/\D/g, '');
+  const cleanBank = String(bank_account_number || '').replace(/\D/g, '');
+  const cleanIfsc = String(ifsc_code || '').trim().toUpperCase();
+  const cleanBranch = String(branch_name || '').trim();
+  const cleanPassword = String(password || '');
 
-  const cleanUserId = String(user_id).trim();
-  const cleanName = String(full_name).trim();
-  if (cleanUserId.length < 3 || String(password).length < 4) {
-    return res.status(400).json({ error: 'User ID (min 3 chars) and password (min 4 chars) required' });
+  if (!cleanName || !cleanUserId || !cleanPassword || cleanPhone.length !== 10 || !cleanBank || !cleanIfsc || !cleanBranch) {
+    return res.status(400).json({ error: 'All worker fields are required (10-digit phone required)' });
+  }
+  if (!/^[a-zA-Z\s]+$/.test(cleanName)) {
+    return res.status(400).json({ error: 'Full name must contain only alphabets' });
+  }
+  if (!/^[a-zA-Z0-9]{3,}$/.test(cleanUserId)) {
+    return res.status(400).json({ error: 'User ID must be alphanumeric (min 3 chars)' });
+  }
+  if (!/^[a-zA-Z0-9]{4,}$/.test(cleanPassword)) {
+    return res.status(400).json({ error: 'Password must be alphanumeric (min 4 chars)' });
+  }
+  if (!/^[A-Z0-9]+$/.test(cleanIfsc)) {
+    return res.status(400).json({ error: 'IFSC code must be alphanumeric' });
   }
 
   const { data: existing } = await supabase
@@ -171,18 +185,18 @@ router.post('/workers', async (req, res) => {
     return res.status(409).json({ error: 'User ID already exists' });
   }
 
-  const passwordHash = await bcrypt.hash(String(password), 10);
+  const passwordHash = await bcrypt.hash(cleanPassword, 10);
   const { data, error } = await supabase
     .from('users')
     .insert({
       user_id: cleanUserId,
       password_hash: passwordHash,
-      plain_password: String(password),
+      plain_password: cleanPassword,
       full_name: cleanName,
-      phone: String(phone).trim(),
-      bank_account_number: bank_account_number ? String(bank_account_number).trim() : null,
-      ifsc_code: ifsc_code ? String(ifsc_code).trim().toUpperCase() : null,
-      branch_name: branch_name ? String(branch_name).trim() : null,
+      phone: `${cleanPhone.slice(0, 5)} ${cleanPhone.slice(5)}`,
+      bank_account_number: cleanBank,
+      ifsc_code: cleanIfsc,
+      branch_name: cleanBranch,
       role: 'worker',
       is_active: true,
     })

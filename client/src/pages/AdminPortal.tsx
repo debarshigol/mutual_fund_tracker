@@ -319,16 +319,26 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
     return 0;
   });
 
+  function formatPhoneInput(raw: string): string {
+    const digits = raw.replace(/\D/g, '').slice(0, 10);
+    if (digits.length <= 5) return digits;
+    return `${digits.slice(0, 5)} ${digits.slice(5)}`;
+  }
+
   const isCreateWorkerValid =
     newFullName.trim().length > 0 &&
-    newPhone.trim().length > 0 &&
-    newUserId.trim().length >= 3 &&
-    newPassword.length >= 4;
+    /^[a-zA-Z\s]+$/.test(newFullName.trim()) &&
+    /^[a-zA-Z0-9]{3,}$/.test(newUserId) &&
+    /^[a-zA-Z0-9]{4,}$/.test(newPassword) &&
+    newPhone.replace(/\D/g, '').length === 10 &&
+    /^[0-9]+$/.test(newBankAccount) &&
+    /^[A-Z0-9]+$/.test(newIfscCode) &&
+    newBranchName.trim().length > 0;
 
   function handleCreateWorker(e: FormEvent) {
     e.preventDefault();
     if (!isCreateWorkerValid) {
-      setError('Full name, phone, user ID (min 3 chars), and password (min 4 chars) are required.');
+      setError('Please fill all required worker fields with valid values.');
       return;
     }
     setPendingConfirm({
@@ -1240,33 +1250,33 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
                   <div className="form-grid">
                     <div className="field">
                       <label className="field-label" htmlFor="w_name">
-                        Full Name
+                        Full Name <span style={{ color: '#dc2626' }}>*</span>
                       </label>
                       <input
                         id="w_name"
                         className="input"
                         type="text"
                         value={newFullName}
-                        onChange={(e) => setNewFullName(e.target.value)}
+                        onChange={(e) => setNewFullName(e.target.value.replace(/[^a-zA-Z\s]/g, ''))}
                         required
                       />
                     </div>
                     <div className="field">
                       <label className="field-label" htmlFor="w_uid">
-                        User ID
+                        User ID <span style={{ color: '#dc2626' }}>*</span>
                       </label>
                       <input
                         id="w_uid"
                         className="input"
                         type="text"
                         value={newUserId}
-                        onChange={(e) => setNewUserId(e.target.value)}
+                        onChange={(e) => setNewUserId(e.target.value.replace(/[^a-zA-Z0-9]/g, ''))}
                         required
                       />
                     </div>
                     <div className="field">
                       <label className="field-label" htmlFor="w_pwd">
-                        Password
+                        Password <span style={{ color: '#dc2626' }}>*</span>
                       </label>
                       <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
                         <input
@@ -1275,7 +1285,7 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
                           style={{ paddingRight: 36 }}
                           type={showNewPassword ? 'text' : 'password'}
                           value={newPassword}
-                          onChange={(e) => setNewPassword(e.target.value)}
+                          onChange={(e) => setNewPassword(e.target.value.replace(/[^a-zA-Z0-9]/g, ''))}
                           required
                         />
                         <button
@@ -1291,44 +1301,51 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
                     </div>
                     <div className="field">
                       <label className="field-label" htmlFor="w_phone">
-                        Phone *
+                        Phone <span style={{ color: '#dc2626' }}>*</span>
                       </label>
                       <input
                         id="w_phone"
-                        className="input"
+                        className="input tabular"
                         type="tel"
+                        placeholder="00000 00000"
+                        maxLength={11}
                         value={newPhone}
-                        onChange={(e) => setNewPhone(e.target.value)}
+                        onChange={(e) => setNewPhone(formatPhoneInput(e.target.value))}
                         required
                       />
                     </div>
                     <div className="field">
                       <label className="field-label" htmlFor="w_bank">
-                        Bank Account Number
+                        Bank Account Number <span style={{ color: '#dc2626' }}>*</span>
                       </label>
                       <input
                         id="w_bank"
                         className="input tabular"
                         type="text"
+                        inputMode="numeric"
                         value={newBankAccount}
-                        onChange={(e) => setNewBankAccount(e.target.value)}
+                        onChange={(e) => setNewBankAccount(e.target.value.replace(/[^0-9]/g, ''))}
+                        required
                       />
                     </div>
                     <div className="field">
                       <label className="field-label" htmlFor="w_ifsc">
-                        IFSC Code
+                        IFSC Code <span style={{ color: '#dc2626' }}>*</span>
                       </label>
                       <input
                         id="w_ifsc"
                         className="input"
                         type="text"
                         value={newIfscCode}
-                        onChange={(e) => setNewIfscCode(e.target.value)}
+                        onChange={(e) =>
+                          setNewIfscCode(e.target.value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase())
+                        }
+                        required
                       />
                     </div>
                     <div className="field">
                       <label className="field-label" htmlFor="w_branch">
-                        Branch Name
+                        Branch Name <span style={{ color: '#dc2626' }}>*</span>
                       </label>
                       <input
                         id="w_branch"
@@ -1336,6 +1353,7 @@ export function AdminPortal({ user, onLogout }: AdminPortalProps) {
                         type="text"
                         value={newBranchName}
                         onChange={(e) => setNewBranchName(e.target.value)}
+                        required
                       />
                     </div>
                   </div>
