@@ -190,8 +190,25 @@ router.post('/submissions', async (req, res) => {
     has_aadhar_card,
   } = req.body || {};
 
-  if (!client_name || !phone || !email || !address || !product_type) {
+  const cleanName = String(client_name || '').trim();
+  const cleanPhone = String(phone || '').replace(/\D/g, '');
+  const cleanEmail = String(email || '').trim();
+  const cleanAddress = String(address || '').trim();
+
+  if (!cleanName || !cleanPhone || !cleanEmail || !cleanAddress || !product_type) {
     return res.status(400).json({ error: 'All client details and product type are required' });
+  }
+
+  if (!/^[a-zA-Z\s]+$/.test(cleanName)) {
+    return res.status(400).json({ error: 'Client name must contain only alphabets' });
+  }
+
+  if (cleanPhone.length !== 10) {
+    return res.status(400).json({ error: 'Phone number must be 10 digits' });
+  }
+
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return res.status(400).json({ error: 'Valid email ID is required' });
   }
 
   if (!has_bank_details && !has_pan_card && !has_voter_card && !has_aadhar_card) {
@@ -211,10 +228,10 @@ router.post('/submissions', async (req, res) => {
     .from('client_submissions')
     .insert({
       worker_id: req.user.id,
-      client_name: String(client_name).trim(),
-      phone: String(phone).trim(),
-      email: String(email).trim(),
-      address: String(address).trim(),
+      client_name: cleanName,
+      phone: `${cleanPhone.slice(0, 5)} ${cleanPhone.slice(5)}`,
+      email: cleanEmail,
+      address: cleanAddress,
       product_type,
       investment_amount: amount,
       has_bank_details: Boolean(has_bank_details),

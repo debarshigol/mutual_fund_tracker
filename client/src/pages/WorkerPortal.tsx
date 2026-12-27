@@ -126,11 +126,19 @@ export function WorkerPortal({ user, onLogout }: WorkerPortalProps) {
     loadData();
   }, [loadData]);
 
+  function formatPhoneInput(raw: string): string {
+    const digits = raw.replace(/\D/g, '').slice(0, 10);
+    if (digits.length <= 5) return digits;
+    return `${digits.slice(0, 5)} ${digits.slice(5)}`;
+  }
+
   const isNewClientValid =
     clientName.trim().length > 0 &&
-    phone.trim().length > 0 &&
-    email.trim().length > 0 &&
+    /^[a-zA-Z\s]+$/.test(clientName.trim()) &&
+    phone.replace(/\D/g, '').length === 10 &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) &&
     address.trim().length > 0 &&
+    /^[0-9]+$/.test(investmentAmount) &&
     Number(investmentAmount) > 0 &&
     (hasBank || hasPan || hasVoter || hasAadhar);
 
@@ -346,7 +354,7 @@ export function WorkerPortal({ user, onLogout }: WorkerPortalProps) {
                         className="input"
                         type="text"
                         value={clientName}
-                        onChange={(e) => setClientName(e.target.value)}
+                        onChange={(e) => setClientName(e.target.value.replace(/[^a-zA-Z\s]/g, ''))}
                         required
                       />
                     </div>
@@ -357,10 +365,12 @@ export function WorkerPortal({ user, onLogout }: WorkerPortalProps) {
                       </label>
                       <input
                         id="client_phone"
-                        className="input"
+                        className="input tabular"
                         type="tel"
+                        placeholder="00000 00000"
+                        maxLength={11}
                         value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
+                        onChange={(e) => setPhone(formatPhoneInput(e.target.value))}
                         required
                       />
                     </div>
@@ -406,11 +416,10 @@ export function WorkerPortal({ user, onLogout }: WorkerPortalProps) {
                     <input
                       id="investment_amount"
                       className="input tabular"
-                      type="number"
-                      min="1"
-                      step="any"
+                      type="text"
+                      inputMode="numeric"
                       value={investmentAmount}
-                      onChange={(e) => setInvestmentAmount(e.target.value)}
+                      onChange={(e) => setInvestmentAmount(e.target.value.replace(/[^0-9]/g, ''))}
                       required
                     />
                   </div>
